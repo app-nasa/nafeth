@@ -1,4 +1,4 @@
-```yaml
+
 name: NAFETH Android APK Builder
 
 on:
@@ -22,7 +22,7 @@ jobs:
         run: |
           mkdir -p project
           unzip -oq nafeth-source.zip -d project
-          find project -name gradlew -type f | head
+          find project -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -print
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -30,31 +30,24 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Prepare Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
-            exit 1
-          fi
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+          yes | sdkmanager --licenses || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Find Gradle Project
         run: |
-          GRADLE_FILE=$(find project -name settings.gradle.kts -o -name settings.gradle | head -n 1)
+          GRADLE_FILE=$(find project -type f \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
           if [ -z "$GRADLE_FILE" ]; then
-            echo "Gradle project not found"
+            echo "Gradle settings file not found inside ZIP"
             exit 1
           fi
           PROJECT_DIR=$(dirname "$GRADLE_FILE")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Found project: $PROJECT_DIR"
-
-      - name: Install Android Platform
-        run: |
-          yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" "platform-tools"
 
       - name: Build APK
         run: |
@@ -65,8 +58,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: nafeth-debug-apk
-          path: project/**/build/outputs/apk/debug/*.apk
+          name: NAFETH-APK
+          path: |
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-```
-
