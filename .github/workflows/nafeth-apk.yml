@@ -1,4 +1,3 @@
-
 name: NAFETH Android APK Builder
 
 on:
@@ -12,84 +11,86 @@ permissions:
 
 jobs:
   build:
-    name: Build NAFETH APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Extract NAFETH ZIP
+      - name: Check and extract NAFETH ZIP
+        shell: bash
         run: |
-          test -f nafeth-source.zip || {
-            echo "ERROR: nafeth-source.zip not found in repository root"
+          set -euo pipefail
+          ZIP_FILE="nafeth-source.zip"
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: nafeth-source.zip was not found in the repository root."
+            echo "Files in repository root:"
+            ls -la
             exit 1
-          }
-
+          fi
           mkdir -p project
-          unzip -oq nafeth-source.zip -d project
-
-          test -f project/settings.gradle.kts
-          test -f project/build.gradle.kts
-          test -f project/app/build.gradle.kts
-          test -f project/gradlew
-          test -f project/gradle/wrapper/gradle-wrapper.jar
-
-          echo "ZIP extracted successfully"
+          unzip -oq "$ZIP_FILE" -d project
+          SETTINGS_FILE=$(find project -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Gradle settings file was not found inside the ZIP."
+            find project -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          if [ ! -f "$PROJECT_DIR/gradlew" ] || [ ! -f "$PROJECT_DIR/app/build.gradle.kts" -a ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "ERROR: gradlew or app/build.gradle(.kts) was not found beside the settings file."
+            find project -maxdepth 5 -type f | head -150
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found Android project at: $PROJECT_DIR"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
-      - name: Locate Android SDK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK platform required by project
         shell: bash
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-
-          if [ ! -d "$SDK_ROOT" ]; then
-            echo "Android SDK directory not found: $SDK_ROOT"
+          set -euo pipefail
+          APP_GRADLE="$PROJECT_DIR/app/build.gradle.kts"
+          if [ ! -f "$APP_GRADLE" ]; then
+            APP_GRADLE="$PROJECT_DIR/app/build.gradle"
+          fi
+          COMPILE_SDK=$(grep -Eo 'compileSdk(Version)?[[:space:]]*(=|\()[[:space:]]*[0-9]+' "$APP_GRADLE" | grep -Eo '[0-9]+' | tail -1 || true)
+          if [ -z "$COMPILE_SDK" ]; then
+            echo "ERROR: Could not read a numeric compileSdk from $APP_GRADLE"
+            echo "Please check the compileSdk setting in the app Gradle file."
             exit 1
           fi
-
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort | tail -n 1)
-
+          echo "Project compileSdk is $COMPILE_SDK"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found in preinstalled Android SDK"
+            echo "ERROR: sdkmanager was not found in Android SDK command-line tools."
             exit 1
           fi
-
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-
-      - name: Accept Android Licenses
-        shell: bash
-        run: |
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-
-      - name: Install Required Android Packages
-        shell: bash
-        run: |
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
-            "platform-tools" \
-            "platforms;android-37" \
-            "build-tools;36.0.0"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-${COMPILE_SDK}"
 
       - name: Build Debug APK
         shell: bash
         run: |
-          cd project
-          chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: NAFETH-Android-APK
-          path: project/app/build/outputs/apk/debug/*.apk
+          name: nafeth-debug-apk
+          path: |
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
