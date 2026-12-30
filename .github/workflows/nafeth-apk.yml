@@ -1,11 +1,11 @@
-```yaml
-name: NAFETH Android APK Builder
+name: Nafeth APK Builder
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
+    paths:
+      - '*.zip'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,48 +15,58 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Download repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP
-        run: |
-          mkdir -p project
-          unzip -oq nafeth-source.zip -d project
-          test -f project/settings.gradle.kts
-          test -f project/app/build.gradle.kts
-          test -f project/gradlew
-
-      - name: Set up Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Install Required Android Platform
-        working-directory: project
+      - name: Accept Android licenses
+        run: yes | sdkmanager --licenses || true
+
+      - name: Extract Nafeth ZIP
         run: |
-          COMPILE_SDK=$(grep -RhoE 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+' app --include='*.gradle' --include='*.gradle.kts' | grep -oE '[0-9]+' | head -n 1)
-          if [ -z "$COMPILE_SDK" ]; then
-            echo "Could not detect compileSdk in app Gradle files"
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ZIP file not found"
             exit 1
           fi
-          echo "Installing Android SDK $COMPILE_SDK"
-          sdkmanager "platforms;android-${COMPILE_SDK}"
-          yes | sdkmanager --licenses || true
+          mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
 
-      - name: Build APK
-        working-directory: project
+      - name: Find Gradle project
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          WRAPPER=$(find source -type f -name gradlew | head -n 1)
+          if [ -z "$WRAPPER" ]; then
+            echo "Gradle wrapper not found"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$WRAPPER")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          chmod +x "$WRAPPER"
 
-      - name: Upload APK
+      - name: Build Nafeth APK
+        run: |
+          cd "$PROJECT_DIR"
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p apk-output
+          find "$PROJECT_DIR" -type f -name '*.apk' \
+            -path '*/build/outputs/apk/*' \
+            -exec cp {} apk-output/ \;
+          test -n "$(find apk-output -name '*.apk' -print -quit)"
+
+      - name: Upload Nafeth APK
         uses: actions/upload-artifact@v4
         with:
-          name: nafeth-debug-apk
-          path: project/app/build/outputs/apk/debug/*.apk
+          name: Nafeth-APK
+          path: apk-output/*.apk
           if-no-files-found: error
-```
