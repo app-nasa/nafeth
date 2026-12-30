@@ -1,4 +1,4 @@
-
+```yaml
 name: NAFETH Android APK Builder
 
 on:
@@ -34,11 +34,18 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
 
-      - name: Install Android 37
-        run: sdkmanager "platforms;android-37"
+      - name: Install Required Android Platform
+        working-directory: project
+        run: |
+          COMPILE_SDK=$(grep -RhoE 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*[0-9]+' app --include='*.gradle' --include='*.gradle.kts' | grep -oE '[0-9]+' | head -n 1)
+          if [ -z "$COMPILE_SDK" ]; then
+            echo "Could not detect compileSdk in app Gradle files"
+            exit 1
+          fi
+          echo "Installing Android SDK $COMPILE_SDK"
+          sdkmanager "platforms;android-${COMPILE_SDK}"
+          yes | sdkmanager --licenses || true
 
       - name: Build APK
         working-directory: project
@@ -52,3 +59,4 @@ jobs:
           name: nafeth-debug-apk
           path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+```
